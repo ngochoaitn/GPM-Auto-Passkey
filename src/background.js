@@ -1,4 +1,5 @@
 // Background service worker: virtual authenticator (sinh khoa, ky, luu tru theo rpId).
+// Nhan yeu cau WebAuthn qua chrome.webAuthenticationProxy: KHONG chen script vao trang.
 // Luu y: chrome.storage.local tu dong tach biet theo tung profile trinh duyet (GPMLogin),
 // nen moi profile co kho passkey rieng ma khong can xu ly them.
 
@@ -115,9 +116,9 @@ async function buildAuthData(rpId, flags, signCount, attCredData) {
   if (attCredData) parts.push(attCredData);
   return concatBytes(parts);
 }
-function buildClientData(type, challengeB64u, origin) {
+function buildClientData(type, challengeB64u, origin, crossOrigin = false) {
   return new TextEncoder().encode(
-    JSON.stringify({ type, challenge: challengeB64u, origin, crossOrigin: false })
+    JSON.stringify({ type, challenge: challengeB64u, origin, crossOrigin: !!crossOrigin })
   );
 }
 
@@ -234,6 +235,10 @@ async function signData(alg, jwk, data) {
 }
 
 // ---------- handlers ----------
+// Yeu cau den tu chrome.webAuthenticationProxy (trinh duyet chuyen sang), khong
+// con chen script vao trang. requestDetailsJson la PublicKeyCredentialCreationOptionsJSON /
+// PublicKeyCredentialRequestOptionsJSON (cac truong binary da la base64url). Origin cua
+// trang nam o extensions.remoteDesktopClientOverride.
 function rpIdFromOrigin(origin) {
   try {
     return new URL(origin).hostname;
@@ -241,11 +246,23 @@ function rpIdFromOrigin(origin) {
     return origin;
   }
 }
+function callerOf(opts) {
+  const o = (opts.extensions && opts.extensions.remoteDesktopClientOverride) || {};
+  return { origin: o.origin || "", crossOrigin: o.sameOriginWithAncestors === false };
+}
 
-async function handleCreate(req) {
-  const rpId = req.rpId || rpIdFromOrigin(req.origin);
-  if (!(await shouldIntercept(req.origin, rpId))) return { passthrough: true };
-  const alg = pickAlg(req.pubKeyCredParams);
+async function handleCreate(opts) {
+  const { origin, crossOrigin } = callerOf(opts);
+  const rpId = (opts.rp && opts.rp.id) || rpIdFromOrigin(origin);
+  if (!(await shouldIntercept(origin, rpId)))
+    throw mkErr("NotAllowedError", "Domain khong thuoc pham vi filter");
+
+  // excludeCredentials: neu da co passkey trung id cho rp nay thi bao InvalidStateError
+  const exclude = new Set((opts.excludeCredentials || []).map((c) => c.id));
+  if (exclude.size && (await getCreds()).some((c) => c.rpId === rpId && exclude.has(c.id)))
+    throw mkErr("InvalidStateError", "Passkey da ton tai cho " + rpId);
+
+  const alg = pickAlg(opts.pubKeyCredParams);
   const { jwk, spki, cose } = await genKey(alg);
 
   const credId = crypto.getRandomValues(new Uint8Array(32));
@@ -254,7 +271,7 @@ async function handleCreate(req) {
   const signCount = 0;
   const flags = 0x01 | 0x04 | 0x40; // UP | UV | AT
   const authData = await buildAuthData(rpId, flags, signCount, attCredData);
-  const clientData = buildClientData("webauthn.create", req.challenge, req.origin);
+  const clientData = buildClientData("webauthn.create", opts.challenge, origin, crossOrigin);
 
   const attestationObject = cborMap([
     [cborText("fmt"), cborText("none")],
@@ -262,39 +279,50 @@ async function handleCreate(req) {
     [cborText("authData"), cborBytes(authData)],
   ]);
 
-  const cred = {
+  const user = opts.user || {};
+  const list = await getCreds();
+  list.push({
     id: b64uEncode(credId),
     rpId,
-    rpName: req.rpName || rpId,
+    rpName: (opts.rp && opts.rp.name) || rpId,
     alg,
     jwk,
-    userHandle: req.userId || null,
-    userName: req.userName || req.userDisplayName || "",
+    userHandle: user.id || null,
+    userName: user.name || user.displayName || "",
     signCount,
     createdAt: Date.now(),
-  };
-  const list = await getCreds();
-  list.push(cred);
+  });
   await setCreds(list);
 
+  const clientExtensionResults = {};
+  if (opts.extensions && opts.extensions.credProps) clientExtensionResults.credProps = { rk: true };
+  const id = b64uEncode(credId);
   return {
-    credentialId: b64uEncode(credId),
-    clientDataJSON: b64uEncode(clientData),
-    attestationObject: b64uEncode(attestationObject),
-    authenticatorData: b64uEncode(authData),
-    publicKey: b64uEncode(spki),
-    publicKeyAlgorithm: alg,
-    transports: ["internal"],
-    extensions: { credProps: req.extensions && req.extensions.credProps ? { rk: true } : undefined },
+    id,
+    rawId: id,
+    type: "public-key",
+    authenticatorAttachment: "platform",
+    response: {
+      clientDataJSON: b64uEncode(clientData),
+      attestationObject: b64uEncode(attestationObject),
+      authenticatorData: b64uEncode(authData),
+      publicKey: b64uEncode(spki),
+      publicKeyAlgorithm: alg,
+      transports: ["internal"],
+    },
+    clientExtensionResults,
   };
 }
 
-async function handleGet(req) {
-  const rpId = req.rpId || rpIdFromOrigin(req.origin);
-  if (!(await shouldIntercept(req.origin, rpId))) return { passthrough: true };
+async function handleGet(opts) {
+  const { origin, crossOrigin } = callerOf(opts);
+  const rpId = opts.rpId || rpIdFromOrigin(origin);
+  if (!(await shouldIntercept(origin, rpId)))
+    throw mkErr("NotAllowedError", "Domain khong thuoc pham vi filter");
   let creds = (await getCreds()).filter((c) => c.rpId === rpId);
-  if (req.allowCredentials && req.allowCredentials.length) {
-    const allow = new Set(req.allowCredentials);
+  const allowList = (opts.allowCredentials || []).map((c) => c.id);
+  if (allowList.length) {
+    const allow = new Set(allowList);
     creds = creds.filter((c) => allow.has(c.id));
   }
   if (creds.length === 0) {
@@ -307,11 +335,10 @@ async function handleGet(req) {
   const newCount = (cred.signCount || 0) + 1;
   const flags = 0x01 | 0x04; // UP | UV
   const authData = await buildAuthData(rpId, flags, newCount, null);
-  const clientData = buildClientData("webauthn.get", req.challenge, req.origin);
+  const clientData = buildClientData("webauthn.get", opts.challenge, origin, crossOrigin);
   const clientDataHash = await sha256(clientData);
   const signature = await signData(cred.alg, cred.jwk, concatBytes([authData, clientDataHash]));
 
-  cred.signCount = newCount;
   const all = await getCreds();
   const idx = all.findIndex((c) => c.id === cred.id && c.rpId === cred.rpId);
   if (idx >= 0) {
@@ -319,12 +346,19 @@ async function handleGet(req) {
     await setCreds(all);
   }
 
-  return {
-    credentialId: cred.id,
+  const response = {
     clientDataJSON: b64uEncode(clientData),
     authenticatorData: b64uEncode(authData),
     signature: b64uEncode(signature),
-    userHandle: cred.userHandle || null,
+  };
+  if (cred.userHandle) response.userHandle = cred.userHandle;
+  return {
+    id: cred.id,
+    rawId: cred.id,
+    type: "public-key",
+    authenticatorAttachment: "platform",
+    response,
+    clientExtensionResults: {},
   };
 }
 
@@ -361,12 +395,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     try {
       let result;
       switch (msg && msg.type) {
-        case "vauth-create":
-          result = await handleCreate(msg.request);
-          break;
-        case "vauth-get":
-          result = await handleGet(msg.request);
-          break;
         case "vauth-list":
           result = await listCreds();
           break;
@@ -404,3 +432,53 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   })();
   return true; // async
 });
+
+// ---------- webAuthenticationProxy ----------
+// Trinh duyet chuyen WebAuthn cua trang sang day; navigator.credentials trong trang
+// van la ham goc. Listener phai dang ky o top-level de service worker duoc danh thuc.
+// Luu y: khi da attach, MOI domain deu di qua extension (khong passthrough ve
+// authenticator goc duoc); domain ngoai filter se nhan NotAllowedError.
+const wap = chrome.webAuthenticationProxy;
+
+function errDetails(e) {
+  return { name: (e && e.name) || "NotAllowedError", message: (e && e.message) || String(e) };
+}
+
+wap.onCreateRequest.addListener(async ({ requestId, requestDetailsJson }) => {
+  try {
+    const resp = await handleCreate(JSON.parse(requestDetailsJson));
+    await wap.completeCreateRequest({ requestId, responseJson: JSON.stringify(resp) });
+  } catch (e) {
+    await wap.completeCreateRequest({ requestId, error: errDetails(e) }).catch(() => {});
+  }
+});
+
+wap.onGetRequest.addListener(async ({ requestId, requestDetailsJson }) => {
+  try {
+    const resp = await handleGet(JSON.parse(requestDetailsJson));
+    await wap.completeGetRequest({ requestId, responseJson: JSON.stringify(resp) });
+  } catch (e) {
+    await wap.completeGetRequest({ requestId, error: errDetails(e) }).catch(() => {});
+  }
+});
+
+// isUserVerifyingPlatformAuthenticatorAvailable(): bao co platform authenticator.
+wap.onIsUvpaaRequest.addListener(({ requestId }) => {
+  wap.completeIsUvpaaRequest({ requestId, isUvpaa: true }).catch(() => {});
+});
+
+wap.onRequestCanceled.addListener(() => {
+  /* khong co trang thai can don */
+});
+
+async function attachProxy() {
+  try {
+    const err = await wap.attach();
+    if (err) console.warn("[vauth] attach:", err); // vd: extension khac dang attach
+  } catch (e) {
+    console.warn("[vauth] attach failed:", e);
+  }
+}
+attachProxy();
+chrome.runtime.onStartup.addListener(attachProxy);
+chrome.runtime.onInstalled.addListener(attachProxy);

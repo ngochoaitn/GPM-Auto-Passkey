@@ -2,11 +2,16 @@
 
 Chrome extension đóng vai **virtual authenticator**: khi website yêu cầu passkey (WebAuthn), extension tự động tạo/ký và trả kết quả hợp lệ — **không cần đăng nhập, không cần bấm xác nhận**. Dùng cho testing/tự động hoá.
 
-## Cơ chế
-- `src/inject-main.js` (MAIN world, `document_start`): ghi đè `navigator.credentials.create/get` và `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable / isConditionalMediationAvailable`.
-- `src/bridge.js` (ISOLATED world): cầu nối `window.postMessage` ⇄ `chrome.runtime.sendMessage`.
-- `src/background.js` (service worker): sinh keypair (ES256, fallback RS256), dựng `authenticatorData` / `attestationObject` (CBOR, attestation `none`), ký assertion (ECDSA→DER), lưu passkey vào `chrome.storage.local` theo `rpId`.
+## Cơ chế (v1.1.0: chrome.webAuthenticationProxy, không chèn script vào trang)
+- `src/background.js` (service worker): gọi `chrome.webAuthenticationProxy.attach()`. Trình duyệt chuyển mọi lời gọi `navigator.credentials.create/get` và `isUserVerifyingPlatformAuthenticatorAvailable` của trang sang các sự kiện `onCreateRequest`, `onGetRequest` và `onIsUvpaaRequest`. Extension sinh keypair (ES256, dự phòng RS256), dựng `authenticatorData` / `attestationObject` (CBOR, attestation `none`), ký assertion (ECDSA→DER), lưu passkey vào `chrome.storage.local` theo `rpId`, rồi trả kết quả bằng `completeCreateRequest/completeGetRequest`.
+- Trang **không bị sửa gì**: `navigator.credentials.*` vẫn là hàm native, không có content script, không có biến toàn cục. (v1.0 dùng `inject-main.js` ghi đè API trong MAIN world trên mọi trang, khiến Google Search bắt captcha.)
 - `popup.html/js`: xem / xoá / export / import passkey đã lưu.
+
+### Hạn chế của webAuthenticationProxy
+- Khi đã attach, **mọi domain** đều đi qua extension. Domain nằm ngoài domain filter nhận `NotAllowedError`; extension không trả được yêu cầu về authenticator gốc (Windows Hello, Google Password Manager) như `passthrough` ở v1.0.
+- `PublicKeyCredential.isConditionalMediationAvailable()` trả `false`, và yêu cầu `mediation: "conditional"` (gợi ý passkey trong ô đăng nhập) bị trình duyệt từ chối. Site nào chỉ dùng conditional UI thì phải bấm nút đăng nhập bằng passkey.
+- Mỗi lúc chỉ một extension được attach (xung đột với Chrome Remote Desktop). Virtual authenticator của DevTools/ChromeDriver được ưu tiên hơn.
+- Hai hạn chế đầu sửa được bằng patch C++ trong `ProxyMayAttachToHost()` (`chrome/browser/extensions/api/web_authentication_proxy/web_authentication_proxy_service.cc`): chỉ attach cho domain trong filter.
 
 ## Extension ID cố định
 Manifest có sẵn field `key` nên **extension ID luôn cố định** trên mọi máy/profile:
