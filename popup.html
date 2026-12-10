@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Virtual Authenticator</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 13px/1.4 system-ui, sans-serif; margin: 0; padding: 12px; width: 360px; }
+      h1 { font-size: 14px; margin: 0 0 8px; }
+      .bar { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+      button { font: inherit; padding: 5px 9px; border: 1px solid #8888; border-radius: 6px; background: #0000000a; cursor: pointer; }
+      button:hover { background: #00000014; }
+      button.danger { color: #c0392b; }
+      .item { border: 1px solid #8884; border-radius: 8px; padding: 8px; margin-bottom: 6px; }
+      .item .rp { font-weight: 600; }
+      .item .meta { color: #888; font-size: 11px; margin-top: 2px; word-break: break-all; }
+      .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+      .empty { color: #888; padding: 16px 4px; text-align: center; }
+      #imp { display: none; width: 100%; box-sizing: border-box; height: 80px; margin-top: 8px; font: 11px monospace; }
+      .count { color: #888; font-weight: normal; }
+    </style>
+  </head>
+  <body>
+    <h1>Passkey đã lưu <span class="count" id="count"></span></h1>
+    <div class="bar">
+      <button id="refresh">Làm mới</button>
+      <button id="export">Export</button>
+      <button id="importBtn">Import</button>
+      <button id="clear" class="danger">Xóa hết</button>
+    </div>
+    <div class="bar">
+      <button id="options">⚙ Trang automation / cấu hình filter</button>
+    </div>
+    <div id="filterInfo" class="meta" style="margin-bottom:8px;color:#888;"></div>
+    <textarea id="imp" placeholder="Dán JSON đã export vào đây rồi bấm Import lần nữa"></textarea>
+    <div id="list"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GPM Auto Passkey — Automation</title>
+    <style>
+      :root { color-scheme: light dark; }
+      * { box-sizing: border-box; }
+      body { font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 24px; max-width: 900px; margin: 0 auto; }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      .sub { color: #888; margin: 0 0 20px; }
+      section { border: 1px solid #8884; border-radius: 12px; padding: 16px; margin-bottom: 18px; }
+      section h2 { font-size: 15px; margin: 0 0 10px; }
+      section .desc { color: #888; font-size: 12px; margin: -4px 0 12px; }
+      label { display: block; font-weight: 600; font-size: 12px; margin: 10px 0 4px; }
+      textarea, select, input { font: inherit; width: 100%; padding: 8px; border: 1px solid #8888; border-radius: 8px; background: #0000000a; color: inherit; }
+      textarea { min-height: 120px; font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
+      .mono { font: 12px/1.5 ui-monospace, monospace; }
+      .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+      button { font: inherit; padding: 7px 14px; border: 1px solid #8888; border-radius: 8px; background: #4f46e5; color: #fff; cursor: pointer; }
+      button.ghost { background: #0000000f; color: inherit; }
+      button.danger { background: #c0392b; }
+      button:hover { filter: brightness(1.08); }
+      .status { min-height: 18px; font-size: 12px; margin-top: 8px; color: #2e9e5b; }
+      .status.err { color: #c0392b; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #8883; vertical-align: top; }
+      th { color: #888; font-weight: 600; }
+      td.xp { font: 12px ui-monospace, monospace; word-break: break-all; }
+      .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #4f46e522; font-size: 11px; }
+      .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      @media (max-width: 640px) { .cols { grid-template-columns: 1fr; } }
+      .eff { background: #0000000a; border: 1px dashed #8886; border-radius: 8px; padding: 8px; font-size: 12px; }
+      code { background: #8882; padding: 1px 5px; border-radius: 5px; }
+      /* hover-copy toast */
+      .xp-toast { position: absolute; z-index: 9999; max-width: min(92vw, 540px); background: #1e2330; color: #fff; border: 1px solid #ffffff26; border-radius: 10px; padding: 9px 11px; box-shadow: 0 8px 28px #0007; font-size: 12px; display: none; }
+      .xp-toast .t-desc { color: #b9c2e0; margin-bottom: 3px; }
+      .xp-toast .t-xp { font: 12px/1.5 ui-monospace, monospace; word-break: break-all; color: #d7e0ff; }
+      .xp-toast button { margin-top: 8px; padding: 4px 12px; }
+      .xp-target-hi { outline: 2px solid #6366f1; outline-offset: 2px; border-radius: 6px; transition: outline-color .12s; }
+    </style>
+  </head>
+  <body>
+    <h1>GPM Auto Passkey — Trang Automation 🔑</h1>
+    <p class="sub">Export/Import passkey qua ô text, cấu hình domain filter, và bảng XPath cho Selenium.</p>
+    <div class="eff mono" style="margin-bottom:18px">
+      <b>Extension ID (cố định):</b> <span id="ext-id">...</span><br />
+      <b>URL trang này:</b> <span id="ext-url">...</span>
+    </div>
+
+    <!-- ===== PASSKEYS ===== -->
+    <section>
+      <h2>1. Passkey — Export / Import (copy-paste cho Selenium)</h2>
+      <p class="desc">
+        Import ghi đè toàn bộ kho passkey của profile hiện tại. Selenium: set <code>value</code> cho ô Import rồi click nút Import;
+        hoặc click Export rồi đọc <code>value</code> của ô Export.
+      </p>
+      <div class="cols">
+        <div>
+          <label for="exp-passkeys">Export (kho passkey hiện tại)</label>
+          <textarea id="exp-passkeys" readonly placeholder="Bấm 'Tải danh sách' để hiện JSON..."></textarea>
+          <div class="bar">
+            <button id="exp-passkeys-btn">Tải danh sách</button>
+            <button id="exp-copy" class="ghost">Copy</button>
+          </div>
+        </div>
+        <div>
+          <label for="imp-passkeys">Import (dán JSON vào đây)</label>
+          <textarea id="imp-passkeys" placeholder='[ { "id": "...", "rpId": "...", ... } ]'></textarea>
+          <div class="bar">
+            <button id="imp-passkeys-btn">Import (ghi đè)</button>
+          </div>
+        </div>
+      </div>
+      <div class="status" id="passkeys-status"></div>
+    </section>
+
+    <!-- ===== DOMAIN FILTER ===== -->
+    <section>
+      <h2>2. Domain filter</h2>
+      <p class="desc">
+        Kết hợp <code>config/domains.json</code> (sửa trực tiếp trong thư mục ext) + cấu hình dưới đây (lưu trong storage).
+        Danh sách domain được <b>gộp union</b>. Mặc định <b>off = áp dụng cho tất cả domain</b>.
+        Mỗi domain 1 dòng, ví dụ <code>example.com</code> (khớp cả <code>*.example.com</code>).
+      </p>
+      <details style="margin-bottom:12px">
+        <summary style="cursor:pointer;font-weight:600;font-size:12px">📄 Cấu trúc file <code>config/domains.json</code> (bấm để xem)</summary>
+        <div class="eff" style="margin-top:8px">
+          <p style="margin:0 0 8px">
+            File nằm trong thư mục extension. Sửa trực tiếp rồi <b>reload extension</b> (file chỉ được đọc lúc load).
+            Dùng cho triển khai tự động: bung sẵn file này theo từng máy/profile mà không cần mở giao diện.
+          </p>
+          <pre class="mono" style="margin:0;white-space:pre-wrap">{
+  "mode": "off",          // "off" = áp dụng TẤT CẢ domain (mặc định)
+                          // "allowlist" = CHỈ áp dụng domain trong "domains"
+                          // "blocklist" = áp dụng tất cả TRỪ domain trong "domains"
+  "domains": [            // mảng string, mỗi phần tử 1 domain
+    "example.com",        //   → khớp example.com và mọi *.example.com
+    "shop.abc.vn"
+  ]
+}</pre>
+          <table style="margin-top:10px">
+            <thead><tr><th>Trường</th><th>Kiểu</th><th>Ý nghĩa</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">mode</td><td class="mono">"off" | "allowlist" | "blocklist"</td><td>Chế độ lọc. Mặc định <code>off</code>.</td></tr>
+              <tr><td class="mono">domains</td><td class="mono">string[]</td><td>Danh sách domain (không kèm <code>https://</code>, không path). Chấp nhận <code>*.domain</code>.</td></tr>
+              <tr><td class="mono">_help / _comment</td><td class="mono">string</td><td>Tùy chọn, bị bỏ qua — dùng để ghi chú.</td></tr>
+            </tbody>
+          </table>
+          <p style="margin:8px 0 0">
+            <b>Kết hợp:</b> <code>domains</code> của file được <b>gộp union</b> với danh sách UI bên dưới.
+            <code>mode</code> lấy từ UI nếu bạn đã lưu cấu hình, ngược lại lấy từ file.
+          </p>
+        </div>
+      </details>
+      <div class="cols">
+        <div>
+          <label for="filter-mode">Chế độ (mode)</label>
+          <select id="filter-mode">
+            <option value="off">off — áp dụng tất cả domain (mặc định)</option>
+            <option value="allowlist">allowlist — chỉ áp dụng domain trong danh sách</option>
+            <option value="blocklist">blocklist — áp dụng tất cả trừ danh sách</option>
+          </select>
+          <label for="filter-domains">Danh sách domain (UI, mỗi dòng 1 domain)</label>
+          <textarea id="filter-domains" placeholder="vi-du.com&#10;shop.abc.vn"></textarea>
+          <div class="bar">
+            <button id="filter-save">Lưu cấu hình</button>
+            <button id="filter-reset" class="ghost">Xóa cấu hình UI</button>
+          </div>
+        </div>
+        <div>
+          <label>Hiệu lực thực tế (đã gộp file + UI)</label>
+          <div class="eff" id="filter-effective">...</div>
+          <label>Từ file <code>config/domains.json</code></label>
+          <div class="eff mono" id="filter-file">...</div>
+        </div>
+      </div>
+      <div class="status" id="filter-status"></div>
+    </section>
+
+    <!-- ===== XPATH ===== -->
+    <section>
+      <h2>3. XPath các element (cho Selenium)</h2>
+      <p class="desc">Danh sách selector của các phần tử cần thao tác trên trang này. Bấm Copy để lấy nhanh.</p>
+      <table>
+        <thead>
+          <tr><th>Phần tử</th><th>id</th><th>XPath</th><th></th></tr>
+        </thead>
+        <tbody id="xpath-body"></tbody>
+      </table>
+    </section>
+
+    <script src="options.js"></script>
+  </body>
+</html>

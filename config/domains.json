@@ -1,0 +1,5 @@
+{
+  "_help": "Cau hinh domain filter cho anh em automation. mode: 'off' = ap dung cho TAT CA domain (mac dinh); 'allowlist' = CHI ap dung cac domain trong danh sach; 'blocklist' = ap dung tat ca TRU cac domain trong danh sach. Danh sach 'domains' se duoc gop (union) voi cau hinh o trang automation. Vi du domain: 'example.com' (khop ca *.example.com). Sua xong reload extension.",
+  "mode": "off",
+  "domains": []
+}

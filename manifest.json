@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArY+4iFp3ptGm+902KVbq2ZWcg49cxB1tWzEuBGz77nnwtHEeWJ0NE1S8rXRt6bDtjlh3Td4GI59W5+yJfB7KWSW7kKuTSAJhan36gRh2qtcm7OobH4m8BUgGfgnKsI87ZyxhGwKQMZHGujtorjjK2SGCCBeiii+lFFEjXGfmVLu+Rfpqd0WJLQTRlss0Y0waEVYLb23MtJdUUdS920AGRuRgs66H8iOwzWtoKvgeYi8T3euGn9m9yCXNJZnmit+hyQfwsy6qtbKHSOzuaQF4tG2q0uIa17kXfRlYeNSvaAoTJ8IJDDSbdsWijV9XYkZ/0Z3/yL/40R5g1tpyi8qaMQIDAQAB",
+  "name": "GPM Auto Passkey",
+  "description": "Tự động tạo passkey (WebAuthn) cho GPMLogin",
+  "version": "1.0.0",
+  "minimum_chrome_version": "111",
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://*/*"],
+      "js": ["src/inject-main.js"],
+      "all_frames": true,
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://*/*", "http://*/*"],
+      "js": ["src/bridge.js"],
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "GPM Auto Passkey",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
